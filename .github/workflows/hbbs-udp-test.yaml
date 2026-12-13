@@ -1,0 +1,49 @@
+name: hbbs-udp-test
+
+# Builds the signalling server (hbbs) of this branch as a static Linux binary and puts it
+# in a pre-release of this repository, so it can be fetched with curl.
+
+on:
+  push:
+    branches:
+      - hbbs-udp-test
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    name: Build hbbs (x86_64, static)
+    runs-on: ubuntu-22.04
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v3
+        with:
+          submodules: recursive
+
+      - name: Install toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-unknown-linux-musl
+
+      - name: Install cross
+        uses: taiki-e/install-action@cross
+
+      - name: Build
+        run: cross build --release --target x86_64-unknown-linux-musl
+
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          bin=target/x86_64-unknown-linux-musl/release/hbbs
+          "$bin" --version
+          sha256sum "$bin" > hbbs.sha256
+          cat hbbs.sha256
+          tag="hbbs-udp-test-$(date -u +%Y%m%d)-${GITHUB_RUN_NUMBER}"
+          gh release create "$tag" --target "$GITHUB_SHA" --prerelease \
+            --title "hbbs 1.1.16 with UDP NAT test reply" \
+            --notes "rustdesk-server 1.1.16 plus one change: hbbs answers a TestNatRequest received over UDP with the caller's public port, so that clients can use UDP hole punching. Static x86_64 binary, built by GitHub Actions from commit ${GITHUB_SHA}." \
+            "$bin" hbbs.sha256
+          echo "release tag: $tag"
