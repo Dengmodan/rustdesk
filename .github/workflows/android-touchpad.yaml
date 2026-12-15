@@ -1,0 +1,122 @@
+name: android-touchpad
+
+# Builds only the arm64 Android app of this branch and puts it in a pre-release, so that a touchpad
+# change can be tried on a tablet without building every other platform. The Rust library and the
+# bridge files are taken from the build of tag 1.5.5-1: the Rust sources are the same there, only
+# Kotlin files under flutter/ changed since.
+
+on:
+  push:
+    branches:
+      - touchpad-fix
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  actions: read
+
+env:
+  FLUTTER_VERSION: "3.24.5"
+  NDK_VERSION: "r28c"
+  RUST_VERSION: "1.75"
+  VERSION: "1.5.5"
+  # Run of "Flutter Tag Build" for tag 1.5.5-1 (commit 1aa9e31), whose artifacts are reused.
+  LIBRARY_RUN_ID: "49020257923"
+
+jobs:
+  build:
+    name: Build Android arm64 APK
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout source code
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with:
+          persist-credentials: false
+          submodules: recursive
+
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+               git \
+               ninja-build \
+               openjdk-17-jdk-headless \
+               unzip
+
+      - name: Install Rust toolchain
+        # Only for cargo metadata: build.gradle looks up a Maven folder that a crate ships.
+        uses: dtolnay/rust-toolchain@e97e2d8cc328f1b50210efc529dca0028893a2d9 # v1
+        with:
+          toolchain: ${{ env.RUST_VERSION }}
+
+      - name: Restore bridge files
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          run-id: ${{ env.LIBRARY_RUN_ID }}
+          github-token: ${{ github.token }}
+          name: bridge-artifact
+          path: ./
+
+      - name: Restore Rust library
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          run-id: ${{ env.LIBRARY_RUN_ID }}
+          github-token: ${{ github.token }}
+          name: librustdesk.so.aarch64-linux-android
+          path: prebuilt
+
+      - name: Install flutter
+        uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2
+        with:
+          channel: "stable"
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+
+      - name: Patch flutter
+        run: |
+          cd $(dirname $(dirname $(which flutter)))
+          git apply ${{ github.workspace }}/.github/patches/flutter_3.24.4_dropdown_menu_enableFilter.diff
+
+      - name: Get Flutter packages (lockfile enforced)
+        working-directory: flutter
+        run: flutter pub get --enforce-lockfile
+
+      - uses: nttld/setup-ndk@ed92fe6cadad69be94a966a7ee3271275e62f779 # v1
+        id: setup-ndk
+        with:
+          ndk-version: ${{ env.NDK_VERSION }}
+          add-to-path: true
+
+      - name: Build rustdesk
+        shell: bash
+        env:
+          JAVA_HOME: /usr/lib/jvm/java-17-openjdk-amd64
+        run: |
+          export PATH=/usr/lib/jvm/java-17-openjdk-amd64/bin:$PATH
+          libs=flutter/android/app/src/main/jniLibs/arm64-v8a
+          mkdir -p $libs
+          cp prebuilt/liblibrustdesk.so $libs/librustdesk.so
+          cp ${{ steps.setup-ndk.outputs.ndk-path }}/toolchains/llvm/prebuilt/linux-x86_64/sysroot/usr/lib/aarch64-linux-android/libc++_shared.so $libs/
+          # Increase Gradle JVM memory for CI builds
+          sed -i "s/org.gradle.jvmargs=-Xmx1024M/org.gradle.jvmargs=-Xmx2g/g" flutter/android/gradle.properties
+          # temporary use debug sign config
+          sed -i "s/signingConfigs.release/signingConfigs.debug/g" flutter/android/app/build.gradle
+          pushd flutter
+          flutter build apk --release --target-platform android-arm64 --split-per-abi
+          mv build/app/outputs/flutter-apk/app-arm64-v8a-release.apk ../rustdesk-${{ env.VERSION }}-aarch64.apk
+          popd
+
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          apk=rustdesk-${{ env.VERSION }}-aarch64.apk
+          ls -l "$apk"
+          sha256sum "$apk" > "$apk.sha256"
+          cat "$apk.sha256"
+          tag="android-touchpad-$(date -u +%Y%m%d)-${GITHUB_RUN_NUMBER}"
+          gh release create "$tag" --target "$GITHUB_SHA" --prerelease \
+            --title "RustDesk 1.5.5 for Android arm64 with touchpad gestures" \
+            --notes "RustDesk 1.5.5 for Android arm64 with the touchpad fix of branch touchpad-fix (commit ${GITHUB_SHA}), built by GitHub Actions. Debug-signed with a key made for this run only: it installs only after the previous copy has been uninstalled." \
+            "$apk" "$apk.sha256"
+          echo "release tag: $tag"

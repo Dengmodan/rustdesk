@@ -121,24 +121,32 @@ class MainActivity : FlutterActivity() {
         return super.dispatchKeyEvent(event)
     }
 
+    private val touchpadGestures by lazy { TouchpadGestures(this) }
+
     override fun dispatchGenericMotionEvent(event: MotionEvent): Boolean {
         describeTouchpadEvent(event)?.let { Log.d(logTag, "touchpad: $it") }
-        val hover = normalizeTouchpadHover(event) ?: return super.dispatchGenericMotionEvent(event)
-        return try {
-            super.dispatchGenericMotionEvent(hover)
-        } finally {
-            hover.recycle()
-        }
+        val mouseEvent = normalizeTouchpadHover(event) ?: normalizeTouchpadScroll(event)
+            ?: return super.dispatchGenericMotionEvent(event)
+        return dispatchAsMouse(mouseEvent, false)
     }
 
     override fun dispatchTouchEvent(event: MotionEvent): Boolean {
         describeTouchpadEvent(event)?.let { Log.d(logTag, "touchpad: $it") }
+        val gesture = touchpadGestures.handle(
+            event,
+            touch = { dispatchAsMouse(it, true) },
+            motion = { dispatchAsMouse(it, false) },
+        )
+        if (gesture) return true
         val mouseEvent = normalizeTouchpadPress(event) ?: return super.dispatchTouchEvent(event)
-        return try {
-            super.dispatchTouchEvent(mouseEvent)
-        } finally {
-            mouseEvent.recycle()
-        }
+        return dispatchAsMouse(mouseEvent, true)
+    }
+
+    /** Passes a mouse event made here on to Flutter and releases it afterwards. */
+    private fun dispatchAsMouse(event: MotionEvent, touch: Boolean): Boolean = try {
+        if (touch) super.dispatchTouchEvent(event) else super.dispatchGenericMotionEvent(event)
+    } finally {
+        event.recycle()
     }
 
     private fun requestMediaProjection() {

@@ -11,14 +11,10 @@ private var pressedDeviceId = -1
  * peer instead of being treated as a finger tap on the screen.
  */
 internal fun normalizeTouchpadPress(event: MotionEvent): MotionEvent? {
-    if (!isMousePointer(event) ||
-        event.pointerCount != 1 ||
-        event.getToolType(0) != MotionEvent.TOOL_TYPE_FINGER ||
-        event.isClassifiedGesture()
-    ) return null
+    if (event.pointerCount != 1 || !isVirtualTouchpadPointer(event)) return null
 
     val action = when (event.actionMasked) {
-        // Only a stream with a button held is a press; button-free finger streams stay touches.
+        // Only a stream with a button held is a press; the others are taken by TouchpadGestures.
         MotionEvent.ACTION_DOWN, MotionEvent.ACTION_MOVE ->
             if (event.buttonState != 0) event.actionMasked else return null
         MotionEvent.ACTION_UP ->

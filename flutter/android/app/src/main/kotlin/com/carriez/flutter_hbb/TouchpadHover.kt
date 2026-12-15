@@ -8,22 +8,39 @@ import android.view.MotionEvent
  * Some touchpads, for example the keyboard cover of Lenovo tablets on Android 12, report their
  * pointer stream as SOURCE_MOUSE with TOOL_TYPE_FINGER. Flutter derives the pointer kind from the
  * tool type alone, so such glides reach Dart as touches and the remote cursor does not follow.
- * Glides and drags are rewritten as a mouse here.
+ * Glides and drags are rewritten as a mouse here; the touches without a button go to
+ * TouchpadGestures.
  */
 internal fun normalizeTouchpadHover(event: MotionEvent): MotionEvent? {
     if (event.actionMasked != MotionEvent.ACTION_HOVER_MOVE ||
-        !isMousePointer(event) ||
         event.pointerCount != 1 ||
-        event.getToolType(0) != MotionEvent.TOOL_TYPE_FINGER ||
-        event.isClassifiedGesture()
+        !isVirtualTouchpadPointer(event)
     ) return null
 
+    return event.asMouseEvent(event.actionMasked, event.buttonState)
+}
+
+/** Scroll wheel events of such a touchpad are rewritten as a mouse wheel, should Android send any. */
+internal fun normalizeTouchpadScroll(event: MotionEvent): MotionEvent? {
+    if (event.actionMasked != MotionEvent.ACTION_SCROLL || !isVirtualTouchpadPointer(event)) {
+        return null
+    }
     return event.asMouseEvent(event.actionMasked, event.buttonState)
 }
 
 /** True for events of pointer devices that act as a mouse; touchscreens and styluses are not. */
 internal fun isMousePointer(event: MotionEvent): Boolean =
     (event.source and InputDevice.SOURCE_MOUSE) == InputDevice.SOURCE_MOUSE
+
+/**
+ * True for events of a finger that a touchpad typed as SOURCE_MOUSE with TOOL_TYPE_FINGER reports
+ * under the pointer, which is what Android makes of a touch on it. Touchscreens and styluses do
+ * not have the mouse bit, real mice do not report a finger.
+ */
+internal fun isVirtualTouchpadPointer(event: MotionEvent): Boolean =
+    isMousePointer(event) &&
+        event.getToolType(0) == MotionEvent.TOOL_TYPE_FINGER &&
+        !event.isClassifiedGesture()
 
 /** True when Android already recognises the touch as a system gesture such as a two-finger swipe. */
 internal fun MotionEvent.isClassifiedGesture(): Boolean =
